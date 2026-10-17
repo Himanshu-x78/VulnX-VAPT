@@ -160,7 +160,7 @@ VulnX-VAPT follows a modular architecture designed to separate reconnaissance, n
 The following diagram illustrates the high-level architecture and logical relationships between the principal components of the framework.
 
 <p align="center">
-  <img src="docs/architecture.png" alt="VulnX-VAPT System Architecture" width="900">
+  <img src="doc/Architecture.png" alt="VulnX-VAPT System Architecture" width="900">
 </p>
 
 *Figure 1: High-Level System Architecture of VulnX-VAPT*
@@ -429,3 +429,4 @@ For the latest source code, project updates, and documented changes, refer to th
 VulnX-VAPT is a security assessment project intended for authorized testing and educational use. Its results are dependent on the implemented checks, collected evidence, and operating conditions. It does not guarantee comprehensive vulnerability detection or the absence of security risks.
 
 Users are responsible for obtaining appropriate authorization and validating assessment results before making security-related decisions.
+
