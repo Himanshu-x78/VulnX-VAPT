@@ -1,0 +1,46 @@
+# Python cache files
+
+**pycache**/
+*.py[cod]
+
+# Virtual environment
+
+.venv/
+venv/
+env/
+
+# Environment variables and secrets
+
+.env
+.env.*
+!.env.example
+
+# Generated assessment output
+
+output/*
+!output/.gitkeep
+
+# Generated reports
+
+reports/*
+!reports/.gitkeep
+
+# Log files
+
+*.log
+
+# IDE and editor files
+
+.vscode/
+.idea/
+
+# Operating system files
+
+.DS_Store
+Thumbs.db
+
+# Test and coverage cache
+
+.pytest_cache/
+.coverage
+htmlcov/
