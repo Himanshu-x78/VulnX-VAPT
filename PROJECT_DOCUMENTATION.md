@@ -77,9 +77,9 @@ The principal architectural layers comprise:
 
 The architecture diagram is maintained at:
 
-`docs/Architecture.png`
+`doc/Architecture.png`
 
-![VulnX-VAPT System Architecture](docs/Architecture.png)
+![VulnX-VAPT System Architecture](doc/Architecture.png)
 
 The diagram represents the logical organization of the framework. It should not be interpreted as evidence that all modules execute automatically in a fixed sequence; execution depends on the application's implemented control flow and the operation selected by the user.
 
@@ -176,7 +176,7 @@ VulnX-VAPT/
 ├── analysis/
 ├── reports/
 ├── output/
-└── docs/
+└── doc/
     └── Architecture.png
 ```
 
@@ -193,7 +193,7 @@ VulnX-VAPT/
 | `analysis/`        | Risk-analysis functionality                                         |
 | `reports/`         | Assessment report generation                                        |
 | `output/`          | Generated assessment artifacts, where configured                    |
-| `docs/`            | Project documentation assets and architecture diagram               |
+| `doc/`            | Project documentation assets and architecture diagram               |
 | `requirements.txt` | Python dependency declarations                                      |
 | `.gitignore`       | Exclusion rules for generated files and local development artifacts |
 
@@ -882,3 +882,5 @@ Refer to `README.md` for the project introduction, principal capabilities, and q
 Refer to `requirements.txt` for the Python dependencies declared by the project.
 
 For implementation-specific behavior, consult the corresponding source files in the repository.
+
+
