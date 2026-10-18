@@ -28,7 +28,7 @@ The principal objectives of VulnX-VAPT are as follows:
 
 3. **Security Weakness Identification:** Evaluate implemented security indicators and identify conditions that may warrant further investigation.
 
-4. **OWASP-Based Classification:** Associate relevant observations with applicable OWASP Top 10 categories to provide a standardized classification context for web-application security findings.
+4. **OWASP Top 10:2025 Classification:** Associate relevant security assessment findings with applicable categories from the OWASP Top 10:2025 framework using the project's implemented mapping logic. This classification provides a standardized reference for organizing web application security observations and supporting further investigation.
 
 5. **Evidence-Oriented Risk Analysis:** Assess the potential implications of identified conditions using available evidence, contextual information, and supported assessment logic.
 
@@ -125,9 +125,21 @@ Its findings provide the input for further interpretation, validation, classific
 
 #### 4.2.7 OWASP Classification — `vulnerability/owasp_top10.py`
 
-This component associates relevant observations with applicable OWASP Top 10 categories according to the project's implemented mapping logic.
+The OWASP classification component maps relevant security assessment findings to applicable categories from the **OWASP Top 10:2025** framework.
 
-The resulting classifications provide contextual categorization; they do not independently establish exploitability or determine vulnerability severity.
+The module works with the vulnerability assessment functionality to categorize observations according to the mapping rules implemented in the source code.
+
+Its responsibilities include:
+
+* Using OWASP Top 10:2025 as the intended classification reference.
+* Mapping relevant security observations to applicable OWASP categories.
+* Preserving the context of findings for subsequent analysis.
+* Supporting consistent categorization of assessment results.
+
+OWASP categorization does not independently confirm that a vulnerability exists, establish exploitability, or determine its severity. Findings must be interpreted according to their supporting evidence and validation status.
+
+The actual mapping coverage depends on the categories and rules implemented in `vulnerability/owasp_top10.py`.
+
 
 #### 4.2.8 Risk Analysis — `analysis/`
 
@@ -516,38 +528,76 @@ This distinction prevents preliminary observations from being misrepresented as 
 
 The module's coverage is constrained by the checks implemented in the source code. It should not be represented as performing comprehensive exploitation, source-code analysis, authentication testing, or other assessment activities unless those capabilities are demonstrably implemented.
 
-## 11. OWASP Top 10 Categorization
+## 11. OWASP Top 10:2025 Categorization
 
 **Primary module:** `vulnerability/owasp_top10.py`
 
-### 11.1 Functional Purpose
+### 11.1 Overview
 
-The OWASP mapping component associates relevant observations with applicable categories from the project's configured OWASP Top 10 taxonomy.
+VulnX-VAPT uses the **OWASP Top 10:2025** framework as its intended reference for categorizing relevant web application security observations.
 
-The previously discussed project context identifies OWASP Top 10:2025 as the intended classification reference. The final implementation should be checked to ensure that its category definitions and mapping rules correspond to that edition.
+The OWASP Top 10 identifies important web application security risk categories and provides a common reference for discussing and organizing security findings.
 
-### 11.2 Classification Process
+The project implements automated mapping rules to associate relevant assessment observations with applicable categories. The accuracy and coverage of these mappings depend on the implemented checks and classification logic.
 
-At a conceptual level, the mapping process involves:
+### 11.2 OWASP Top 10:2025 Categories
 
-1. Examining supported assessment observations.
-2. Evaluating their relevance to configured OWASP categories.
-3. Associating observations with applicable categories according to implemented rules.
-4. Preserving any validation requirements and limitations associated with the original findings.
+The OWASP Top 10:2025 framework contains the following categories:
 
-The exact matching logic and category coverage are determined by the module's source code.
+| ID       | Category                               |
+| -------- | -------------------------------------- |
+| A01:2025 | Broken Access Control                  |
+| A02:2025 | Security Misconfiguration              |
+| A03:2025 | Software Supply Chain Failures         |
+| A04:2025 | Cryptographic Failures                 |
+| A05:2025 | Injection                              |
+| A06:2025 | Insecure Design                        |
+| A07:2025 | Authentication Failures                |
+| A08:2025 | Software or Data Integrity Failures    |
+| A09:2025 | Security Logging and Alerting Failures |
+| A10:2025 | Mishandling of Exceptional Conditions  |
 
-### 11.3 Interpretation of OWASP Mappings
+These categories provide the classification reference for the project's OWASP mapping functionality. A category should be reported as supported by the tool only when the corresponding definition and mapping logic are implemented.
 
-OWASP categorization provides a classification framework for discussing security risks. It is not an independent confirmation that a vulnerability exists.
+### 11.3 Classification Process
 
-A mapped finding should be evaluated alongside its original evidence, application context, and validation status.
+The classification process is designed to:
 
-### 11.4 Mapping Limitations
+1. Receive relevant observations from the vulnerability assessment component.
+2. Evaluate observations using the mapping rules implemented in `vulnerability/owasp_top10.py`.
+3. Associate applicable observations with supported OWASP Top 10:2025 categories.
+4. Preserve relevant finding details and validation requirements.
+5. Make classification results available for further analysis and reporting, where integrated.
 
-Automated mapping may not capture the full context of a finding. Some observations may be relevant to multiple categories, while others may not map reliably to any category.
+The actual processing flow and supported category coverage are determined by the current source code.
 
-Mappings should therefore be treated as assessment aids and reviewed before being used as definitive conclusions.
+### 11.4 Interpretation of OWASP Mappings
+
+OWASP categorization provides context for understanding and organizing security observations. A category mapping alone does not prove that a vulnerability exists or that it can be exploited.
+
+Each mapped finding should be evaluated using its supporting evidence, the affected component, the application context, and its validation status.
+
+### 11.5 Mapping Limitations
+
+Automated classification may not capture every aspect of a security finding. Some observations may relate to multiple categories, while others may not have enough evidence for reliable classification.
+
+The mapping rules may also have limited coverage compared with the complete OWASP framework. Consequently, the presence of all ten category names in documentation does not establish that the tool automatically detects every vulnerability associated with those categories.
+
+Manual review and validation remain important when interpreting significant findings.
+
+### 11.6 Relationship with Risk Analysis
+
+OWASP categorization and risk analysis serve different purposes.
+
+OWASP mapping identifies the relevant security risk category, while risk analysis evaluates the potential severity and implications of a finding using the available evidence and implemented assessment logic.
+
+A category assignment should not automatically determine a finding's severity or CVSS score.
+
+### 11.7 Reporting Considerations
+
+Where OWASP classification results are integrated into PDF report generation, the report should preserve the category identifier, category name, associated finding, and relevant validation status when those fields are available.
+
+The report must not imply that an unsupported category mapping or unverified vulnerability has been confirmed.
 
 ## 12. Risk Analysis and Severity Assessment
 
