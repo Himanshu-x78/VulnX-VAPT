@@ -93,13 +93,29 @@ The assessment process is intended to identify potential weaknesses without auto
 
 Findings that require additional evidence should undergo manual verification before being classified as confirmed security issues.
 
-### 3.4 OWASP-Based Finding Classification
+### 3.4 OWASP Top 10:2025-Based Finding Classification
 
-VulnX-VAPT incorporates an OWASP-oriented classification component to associate relevant findings with applicable application security categories.
+VulnX-VAPT includes an OWASP Top 10:2025-oriented classification module to associate relevant security assessment findings with applicable application security categories.
 
-This functionality is intended to improve the interpretability and organization of assessment observations by providing a recognized security taxonomy.
+The module covers the following categories:
 
-The classification process should be understood as contextual mapping rather than independent vulnerability verification. A category association does not establish exploitability, business impact, or the presence of a confirmed vulnerability.
+* **A01: Broken Access Control**
+* **A02: Security Misconfiguration**
+* **A03: Software Supply Chain Failures**
+* **A04: Cryptographic Failures**
+* **A05: Injection**
+* **A06: Insecure Design**
+* **A07: Authentication Failures**
+* **A08: Software or Data Integrity Failures**
+* **A09: Security Logging & Alerting Failures**
+* **A10: Mishandling of Exceptional Conditions**
+
+The module performs live baseline security checks where supported and maps relevant assessment findings to OWASP categories.
+
+Some security issues cannot be reliably verified through external baseline checks alone. Such cases may be marked as not tested or require manual verification.
+
+OWASP classification provides security context; it does not independently confirm vulnerability existence, exploitability, or business impact.
+
 
 ### 3.5 Risk Analysis and Severity Evaluation
 
@@ -169,7 +185,7 @@ The following diagram illustrates the high-level architecture and logical relati
 
 ## 6. Repository Structure
 
-The project is organized into functional directories to maintain separation of concerns and simplify ongoing development.
+VulnX-VAPT follows a modular project structure that separates command-line interaction, target validation, reconnaissance, network scanning, vulnerability assessment, risk analysis, and documentation.
 
 ```text
 VulnX-VAPT/
@@ -181,7 +197,8 @@ VulnX-VAPT/
 ├── .gitignore
 │
 ├── cli/
-│   └── menu.py
+│   ├── menu.py
+│   └── exit_module.py
 │
 ├── core/
 │   └── validator.py
@@ -200,27 +217,35 @@ VulnX-VAPT/
 │   └── owasp_top10.py
 │
 ├── analysis/
-├── reports/
-└── output/
+│   └── risk_analysis.py
+│
+└── doc/
+    └── Architecture.png
 ```
-
-*The structure shown above is based on the project layout previously established and should be reconciled with the repository's current contents before publication.*
 
 ### Component Responsibilities
 
-| Component        | Responsibility                                            |
-| ---------------- | --------------------------------------------------------- |
-| `main.py`        | Application entry point and integration of CLI operations |
-| `cli/`           | Menu presentation and command-line interaction            |
-| `core/`          | Input validation and supporting core functionality        |
-| `recon/`         | Target reconnaissance and information collection          |
-| `scanner/`       | Network scanning and related discovery functions          |
-| `vulnerability/` | Security assessment and OWASP-oriented classification     |
-| `analysis/`      | Risk evaluation and associated analysis components        |
-| `reports/`       | Report-generation components or resources                 |
-| `output/`        | Generated assessment artifacts and output data            |
+| Component                      | Responsibility                                                                     |
+| ------------------------------ | ---------------------------------------------------------------------------------- |
+| `main.py`                      | Application entry point and integration of assessment modules                      |
+| `cli/menu.py`                  | Displays the application banner and command-line menu                              |
+| `cli/exit_module.py`           | Handles application exit functionality                                             |
+| `core/validator.py`            | Validates user input, menu choices, and assessment targets                         |
+| `recon/reconnaissance.py`      | Performs reconnaissance, DNS enumeration, and technology fingerprinting            |
+| `scanner/host_discovery.py`    | Performs host discovery                                                            |
+| `scanner/os_detection.py`      | Collects operating system indicators                                               |
+| `scanner/port_scanner.py`      | Performs TCP port scanning and supported service identification                    |
+| `scanner/udp_scanner.py`       | Performs UDP port assessment                                                       |
+| `vulnerability/assessment.py`  | Performs configured vulnerability and security baseline checks                     |
+| `vulnerability/owasp_top10.py` | Performs OWASP Top 10:2025-oriented baseline checks and finding classification     |
+| `analysis/risk_analysis.py`    | Evaluates findings, assesses risk, and calculates CVSS v3.1 scores where supported |
+| `doc/Architecture.png`         | Contains the project's system architecture diagram                                 |
+| `requirements.txt`             | Lists the project's Python dependencies                                            |
+| `README.md`                    | Provides project overview, installation instructions, and usage information        |
+| `PROJECT_DOCUMENTATION.md`     | Contains detailed project documentation                                            |
+| `.gitignore`                   | Specifies files and directories excluded from Git tracking                         |
 
----
+
 
 ## 7. Installation and Environment Setup
 
