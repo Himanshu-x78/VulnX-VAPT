@@ -1,18 +1,31 @@
 # ==============================================================================================================
 # VULNX-VAPT
 # Module: Risk Analysis
-# Purpose: Take OWASP Top 10 findings (from Option 3 live scan) and produce
-#          a real risk assessment: CVSS v3.1 scoring, priority ranking,
-#          overall target risk, OWASP category breakdown, business impact
-#          summary, confidence level, and remediation guidance.
+# Purpose: Take the OWASP Top 10:2025 findings produced by the live scan
+#          (Option 3) and produce a risk assessment of THOSE findings only:
+#          CVSS v3.1 scoring, priority ranking, overall target risk, OWASP
+#          category breakdown, business impact summary, confidence level and
+#          finding-specific remediation guidance.
+#
+# How scoring works (important):
+#   The OWASP scan assigns every finding an evidence-based risk level
+#   (Low / Medium / High / Critical, with "(Potential)" when it still needs
+#   manual validation). This module converts that level into a representative
+#   CVSS v3.1 vector for the finding's OWASP category, so the CVSS score,
+#   severity and priority order always agree with what the scan actually
+#   detected. These are ESTIMATED scores for a baseline scan - not a confirmed
+#   per-instance CVSS rating. A finding that supplies its own "cvss_vector"
+#   (for example a CVE match) always overrides the estimate.
 # ==============================================================================================================
  
 import math
+import re
 from datetime import datetime, timezone
  
  
 MODULE_NAME = "Risk Analysis"
 CVSS_VERSION = "3.1"
+OWASP_STANDARD = "OWASP Top 10:2025"
  
  
 # ==============================================================================================================
@@ -26,85 +39,231 @@ CIA_VALUES = {"N": 0.00, "L": 0.22, "H": 0.56}
  
  
 # ==============================================================================================================
-# SECTION 2: OWASP -> CVSS BASELINE VECTORS
+# SECTION 2: OWASP TOP 10:2025 -> CVSS VECTORS (per category, per risk level)
 # ==============================================================================================================
-# These vectors represent the TYPICAL technical characteristics (attack
-# vector, complexity, privileges, impact) of a vulnerability in each OWASP
-# Top 10:2021 category. They are used as the default CVSS vector for a
-# finding when the scanner did not supply CVE-specific metrics. This is
-# standard baseline-VAPT practice: the severity reflects the category of
-# weakness, while CONFIDENCE (see confidence_level) separately reflects
-# whether this specific instance was actively confirmed or still needs
-# manual validation.
+# OWASP Top 10:2025 categories:
+#   A01 Broken Access Control (includes SSRF)   A06 Insecure Design
+#   A02 Security Misconfiguration               A07 Authentication Failures
+#   A03 Software Supply Chain Failures          A08 Software or Data Integrity Failures
+#   A04 Cryptographic Failures                  A09 Security Logging & Alerting Failures
+#   A05 Injection                               A10 Mishandling of Exceptional Conditions
+#
+# Each category has a representative vector for each risk level the scan can
+# assign. Every vector is checked by the self-test to land inside its band
+# (Low 0.1-3.9, Medium 4.0-6.9, High 7.0-8.9, Critical 9.0-10.0).
  
+TIER_ORDER = ["Low", "Medium", "High", "Critical"]
+ 
+CVSS_TIER_VECTORS = {
+    "A01": {
+        "Low": "CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:U/C:L/I:N/A:N",
+        "Medium": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:U/C:L/I:L/A:N",
+        "High": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+        "Critical": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+    },
+    "A02": {
+        "Low": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        "Medium": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+        "High": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N",
+        "Critical": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    },
+    "A03": {
+        "Low": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        "Medium": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+        "High": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "Critical": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    },
+    "A04": {
+        "Low": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        "Medium": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:N/A:N",
+        "High": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "Critical": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+    },
+    "A05": {
+        "Low": "CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:U/C:L/I:N/A:N",
+        "Medium": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:U/C:L/I:L/A:N",
+        "High": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+        "Critical": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    },
+    "A06": {
+        "Low": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N",
+        "Medium": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N",
+        "High": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+    },
+    "A07": {
+        "Low": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        "Medium": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:N/A:N",
+        "High": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "Critical": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+    },
+    "A08": {
+        "Low": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        "Medium": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:L/A:N",
+        "High": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:H/I:H/A:N",
+        "Critical": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:H",
+    },
+    "A09": {
+        "Low": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:N/A:L",
+        "Medium": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:L",
+    },
+    "A10": {
+        "Low": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        "Medium": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        "High": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:H",
+        "Critical": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    },
+}
+ 
+# Highest defined vector per category (kept for compatibility / self-test).
 OWASP_CVSS_VECTORS = {
-    "A01": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",   # Broken Access Control
-    "A02": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",   # Cryptographic Failures
-    "A03": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",   # Injection
-    "A04": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:N",   # Insecure Design
-    "A05": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",   # Security Misconfiguration
-    "A06": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",   # Vulnerable/Outdated Components
-    "A07": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",   # Auth Failures
-    "A08": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",   # Software/Data Integrity Failures
-    "A09": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:N/A:L",   # Logging & Monitoring Failures
-    "A10": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:L/A:N",   # SSRF
+    code: tiers[[t for t in TIER_ORDER if t in tiers][-1]]
+    for code, tiers in CVSS_TIER_VECTORS.items()
 }
  
 OWASP_RECOMMENDATIONS = {
     "A01": (
-        "Enforce server-side authorization checks on every protected "
-        "route and object reference. Restrict CORS to a trusted, explicit "
-        "origin list - never combine 'Access-Control-Allow-Origin: *' with "
-        "'Access-Control-Allow-Credentials: true'."
+        "Enforce server-side authorization checks on every protected route "
+        "and object reference. Restrict CORS to an explicit list of trusted "
+        "origins, and allow-list any server-side fetch/redirect destination "
+        "(block internal IP ranges and cloud metadata endpoints)."
     ),
     "A02": (
-        "Enforce HTTPS for all traffic (redirect HTTP to HTTPS), install a "
-        "valid certificate from a trusted CA, and disable legacy TLS "
-        "versions (SSLv2/v3, TLSv1.0/1.1) and weak cipher suites."
+        "Harden the configuration: set the recommended security headers "
+        "(CSP, X-Content-Type-Options, X-Frame-Options/frame-ancestors, "
+        "Referrer-Policy, Permissions-Policy, HSTS), remove exposed files "
+        "and debug features, and disable directory listing and unneeded "
+        "HTTP methods."
     ),
     "A03": (
-        "Use parameterized queries / prepared statements for all database "
-        "access, validate and encode untrusted input, and run authorized "
-        "injection testing (SQLi, command injection, XSS) on every input "
-        "point before go-live."
+        "Remove publicly exposed dependency manifests, keep an inventory "
+        "(SBOM) of all components and exact versions, hide version banners, "
+        "and patch or upgrade any component with a known CVE affecting the "
+        "version in use."
     ),
     "A04": (
-        "Review business workflows and threat models with the development "
-        "team; add server-side enforcement for every security-relevant "
-        "business rule rather than relying on client-side checks."
+        "Enforce HTTPS everywhere (redirect HTTP to HTTPS and enable HSTS), "
+        "install a valid certificate from a trusted CA and renew it before "
+        "expiry, and disable legacy TLS versions and weak cipher suites."
     ),
     "A05": (
-        "Set the missing security headers (CSP, X-Content-Type-Options, "
-        "X-Frame-Options, Referrer-Policy, Permissions-Policy, HSTS), "
-        "disable debug mode in production, and return generic error pages "
-        "instead of stack traces."
+        "Use parameterized queries / prepared statements, validate and "
+        "contextually encode untrusted input, and run authorized injection "
+        "and XSS testing on every input point before go-live."
     ),
     "A06": (
-        "Remove publicly exposed dependency manifest files, inventory all "
-        "components and their exact versions, and patch/upgrade any "
-        "component with a known CVE affecting the version in use."
+        "Review business workflows and threat models with the development "
+        "team and add server-side enforcement for every security-relevant "
+        "business rule."
     ),
     "A07": (
-        "Enforce strong password policy and rate-limiting/lockout on "
-        "login, use secure session cookies (HttpOnly, Secure, SameSite), "
-        "and add multi-factor authentication for sensitive accounts."
+        "Set Secure, HttpOnly and SameSite on session cookies, serve login "
+        "forms only over HTTPS, enforce strong password policy with "
+        "rate-limiting/lockout, and add multi-factor authentication for "
+        "sensitive accounts."
     ),
     "A08": (
-        "Remove exposed source maps and build artifacts from production, "
-        "verify software and CI/CD pipeline integrity (signed artifacts, "
-        "trusted update sources), and avoid insecure deserialization."
+        "Add Subresource Integrity (integrity attribute) to third-party "
+        "scripts and styles, load all resources over HTTPS, and verify "
+        "CI/CD and update integrity (signed artifacts, trusted sources)."
     ),
     "A09": (
-        "Implement centralized logging for authentication, access-control, "
-        "and input-validation failures, and configure alerting so that an "
-        "attack would be detected in real time, not discovered after the fact."
+        "Implement centralized logging for authentication, access-control "
+        "and input-validation failures, and configure alerting so attacks "
+        "are detected in real time."
     ),
     "A10": (
-        "Validate and allow-list any server-side fetch/redirect destination, "
-        "block requests to internal/private IP ranges and cloud metadata "
-        "endpoints, and avoid letting raw user input decide which host the "
-        "server connects to."
+        "Return generic error pages (no stack traces or framework details), "
+        "add a central exception handler that fails safely, and make sure "
+        "malformed or oversized requests are rejected cleanly instead of "
+        "causing server errors."
     ),
+}
+ 
+# Finding-specific advice: if the evidence/summary text contains the keyword,
+# the matching sentence is appended to the category recommendation, so the
+# advice follows what the scan actually detected.
+SPECIFIC_RECOMMENDATIONS = {
+    "A01": [
+        ("reflects an arbitrary origin",
+         "Do not reflect the request Origin; validate it against an "
+         "allow-list and never combine it with Allow-Credentials: true."),
+        ("access-control-allow-origin",
+         "Review the CORS policy and restrict it to trusted origins."),
+        ("url/host-accepting",
+         "Validate and allow-list values of URL/host/path parameters "
+         "(SSRF and open-redirect protection)."),
+        ("robots.txt",
+         "Do not rely on robots.txt to hide paths; require authentication "
+         "and authorization on every sensitive path."),
+    ],
+    "A02": [
+        ("missing headers",
+         "Add the missing security headers listed in the evidence."),
+        ("directory listing",
+         "Disable directory listing on the web server."),
+        (".git/head",
+         "Remove the .git directory from the web root and rotate any "
+         "secrets it may have contained."),
+        (".env",
+         "Remove the .env file from the web root and rotate every secret "
+         "it contains."),
+        ("server-status",
+         "Restrict the server-status page to trusted internal addresses."),
+        ("phpinfo",
+         "Remove phpinfo pages from production."),
+        ("source map",
+         "Remove JavaScript source maps from production builds."),
+        ("trace method",
+         "Disable the HTTP TRACE method."),
+    ],
+    "A03": [
+        ("exposed manifest",
+         "Block public access to dependency manifest and lock files."),
+        ("versioned banner",
+         "Hide version information in the Server / X-Powered-By headers "
+         "and verify the disclosed version against CVE/NVD."),
+    ],
+    "A04": [
+        ("plain http",
+         "Serve the site over HTTPS only and redirect all HTTP traffic."),
+        ("without redirecting to https",
+         "Redirect the HTTP version of the site to HTTPS."),
+        ("legacy tls",
+         "Disable SSLv3, TLS 1.0 and TLS 1.1 on the server."),
+        ("weak cipher",
+         "Remove weak cipher suites (RC4, 3DES, NULL, EXPORT) from the "
+         "server configuration."),
+        ("certificate",
+         "Renew or fix the TLS certificate and automate renewal."),
+    ],
+    "A05": [
+        ("forms found",
+         "Test every listed form and parameter for injection and XSS "
+         "using an authorized tool such as a proxy-based scanner."),
+    ],
+    "A07": [
+        ("cookie",
+         "Add the missing Secure / HttpOnly / SameSite attributes to the "
+         "cookies listed in the evidence."),
+        ("plain http",
+         "Move the login form to HTTPS immediately."),
+        ("login form",
+         "Test lockout, rate-limiting and MFA on the login form."),
+    ],
+    "A08": [
+        ("without integrity",
+         "Add integrity and crossorigin attributes to the listed external "
+         "resources, or host them yourself."),
+        ("mixed content",
+         "Load the listed resources over HTTPS."),
+    ],
+    "A10": [
+        ("detailed-error",
+         "Disable debug mode and detailed error output in production."),
+        ("http 5",
+         "Investigate why invalid requests cause server errors and handle "
+         "them explicitly."),
+    ],
 }
  
  
@@ -146,6 +305,27 @@ SEVERITY_RANK = {
     "Critical": 5, "High": 4, "Medium": 3,
     "Low": 2, "None": 1, "Unrated": 0,
 }
+ 
+ 
+def _load_owasp_reference():
+    """Category names and coverage from the OWASP module (with fallback)."""
+ 
+    try:
+        from vulnerability.owasp_top10 import OWASP_TOP_10, COVERAGE
+        return dict(OWASP_TOP_10), dict(COVERAGE)
+    except ImportError:
+        return {
+            "A01": "Broken Access Control",
+            "A02": "Security Misconfiguration",
+            "A03": "Software Supply Chain Failures",
+            "A04": "Cryptographic Failures",
+            "A05": "Injection",
+            "A06": "Insecure Design",
+            "A07": "Authentication Failures",
+            "A08": "Software or Data Integrity Failures",
+            "A09": "Security Logging & Alerting Failures",
+            "A10": "Mishandling of Exceptional Conditions",
+        }, {}
  
  
 # ==============================================================================================================
@@ -243,8 +423,12 @@ def calculate_cvss_v31(vector):
  
  
 # ==============================================================================================================
-# SECTION 5: OWASP FINDING DETECTION + CONFIDENCE
+# SECTION 5: OWASP FINDING DETECTION, RISK LEVEL AND CONFIDENCE
 # ==============================================================================================================
+ 
+# Only findings that the OWASP scan actually raised are analysed.
+ANALYSED_STATUSES = ("INDICATOR_DETECTED", "REQUIRES_VALIDATION")
+ 
  
 def get_owasp_id(finding):
     """Extract the OWASP category id (A01..A10) from a finding, however
@@ -252,17 +436,47 @@ def get_owasp_id(finding):
  
     owasp_id = finding.get("owasp_id")
  
-    if owasp_id in OWASP_CVSS_VECTORS:
+    if owasp_id in CVSS_TIER_VECTORS:
         return owasp_id
  
     finding_type = str(finding.get("type", ""))
  
     if finding_type.startswith("OWASP "):
         candidate = finding_type.replace("OWASP ", "").strip()
-        if candidate in OWASP_CVSS_VECTORS:
+        if candidate in CVSS_TIER_VECTORS:
             return candidate
  
     return None
+ 
+ 
+def parse_assessed_level(risk_level):
+    """Split the scan's risk_level (e.g. 'High', 'Medium (Potential)') into
+    (tier, is_potential). Returns (None, flag) if no usable level."""
+ 
+    text = str(risk_level or "").strip()
+    is_potential = "potential" in text.lower()
+    base = re.sub(r"\(.*?\)", "", text).strip().title()
+ 
+    return (base if base in TIER_ORDER else None), is_potential
+ 
+ 
+def select_cvss_vector(owasp_id, tier):
+    """Pick the representative vector for a category at a risk level. If the
+    category has no vector at that level, use the nearest lower one."""
+ 
+    tiers = CVSS_TIER_VECTORS[owasp_id]
+    defined = [name for name in TIER_ORDER if name in tiers]
+ 
+    if tier is None:
+        return tiers[defined[-1]], defined[-1]
+ 
+    index = TIER_ORDER.index(tier)
+ 
+    for name in reversed(TIER_ORDER[: index + 1]):
+        if name in tiers:
+            return tiers[name], name
+ 
+    return tiers[defined[0]], defined[0]
  
  
 def get_confidence_level(status):
@@ -279,13 +493,31 @@ def get_confidence_level(status):
     return mapping.get(status, "Medium - needs manual confirmation")
  
  
+def build_recommendation(owasp_id, text):
+    """Category recommendation plus advice specific to the detected evidence."""
+ 
+    base = OWASP_RECOMMENDATIONS[owasp_id]
+    lowered = text.lower()
+    extras = []
+ 
+    for keyword, advice in SPECIFIC_RECOMMENDATIONS.get(owasp_id, []):
+        if keyword in lowered and advice not in extras:
+            extras.append(advice)
+ 
+    if not extras:
+        return base
+ 
+    return base + " Specific to this finding: " + " ".join(extras)
+ 
+ 
 # ==============================================================================================================
 # SECTION 6: FINDING PREPARATION
 # ==============================================================================================================
  
 def prepare_finding(finding):
-    """Prepare one OWASP finding for Risk Analysis: attach real CVSS score,
-    confidence level, risk/impact/recommendation text."""
+    """Prepare one OWASP finding for Risk Analysis: attach CVSS score that
+    matches the scan's assessed risk level, confidence, impact and
+    finding-specific recommendation."""
  
     if not isinstance(finding, dict):
         return None
@@ -295,6 +527,25 @@ def prepare_finding(finding):
  
     owasp_id = get_owasp_id(prepared)
     status = safe_text(prepared.get("status"), "REQUIRES_VALIDATION")
+ 
+    assessed_tier, is_potential = parse_assessed_level(prepared.get("risk_level"))
+ 
+    # ---- Evidence text (used for display and specific advice) ----
+    evidence = prepared.get("evidence", {})
+ 
+    if isinstance(evidence, dict) and "items" in evidence:
+        items = evidence.get("items", [])
+        prepared["evidence_summary"] = (
+            "; ".join(str(item) for item in items)
+            if items else "No structured evidence was supplied."
+        )
+    elif isinstance(evidence, dict):
+        prepared["evidence_summary"] = (
+            "; ".join(f"{k}: {safe_text(v)}" for k, v in evidence.items())
+            or "No structured evidence was supplied."
+        )
+    else:
+        prepared["evidence_summary"] = safe_text(evidence)
  
     # ---- CVSS scoring ----
     vector = prepared.get("cvss_vector")
@@ -312,10 +563,14 @@ def prepare_finding(finding):
             cvss_error = str(error)
  
     elif owasp_id:
-        vector = OWASP_CVSS_VECTORS[owasp_id]
+        vector, used_tier = select_cvss_vector(owasp_id, assessed_tier)
+ 
         try:
             score, severity = calculate_cvss_v31(vector)
-            cvss_status = f"Calculated from OWASP {owasp_id} baseline vector"
+            cvss_status = (
+                f"Estimated from OWASP {owasp_id} representative vector at "
+                f"the scan's assessed '{used_tier}' risk level"
+            )
         except ValueError as error:
             cvss_error = str(error)
  
@@ -326,12 +581,13 @@ def prepare_finding(finding):
     prepared["cvss_error"] = cvss_error
     prepared["cvss_status"] = cvss_status
  
-    # ---- Confidence (separate from severity) ----
+    # ---- Scan-assessed level, potential flag and confidence ----
+    prepared["assessed_risk_level"] = safe_text(prepared.get("risk_level"), "Unknown")
+    prepared["is_potential"] = is_potential or status == "REQUIRES_VALIDATION"
     prepared["confidence_level"] = get_confidence_level(status)
     prepared["validation_status"] = status
  
-    # ---- Risk / impact / reason: reuse owasp_top10.py's own text when
-    # present, otherwise fall back to a generic message. ----
+    # ---- Risk / impact / reason: reuse owasp_top10.py's own text ----
     prepared["risk_description"] = safe_text(
         prepared.get("reason"),
         "The finding requires evidence-based validation before its "
@@ -344,24 +600,14 @@ def prepare_finding(finding):
         "have not yet been established.",
     )
  
-    evidence = prepared.get("evidence", {})
-    if isinstance(evidence, dict) and "items" in evidence:
-        items = evidence.get("items", [])
-        prepared["evidence_summary"] = (
-            "; ".join(str(item) for item in items)
-            if items else "No structured evidence was supplied."
-        )
-    elif isinstance(evidence, dict):
-        prepared["evidence_summary"] = (
-            "; ".join(f"{k}: {safe_text(v)}" for k, v in evidence.items())
-            or "No structured evidence was supplied."
-        )
-    else:
-        prepared["evidence_summary"] = safe_text(evidence)
- 
-    # ---- Recommendation ----
+    # ---- Recommendation (follows the detected evidence) ----
     if owasp_id:
-        prepared["recommendation"] = OWASP_RECOMMENDATIONS[owasp_id]
+        prepared["recommendation"] = build_recommendation(
+            owasp_id,
+            prepared["evidence_summary"]
+            + " "
+            + safe_text(prepared.get("description"), ""),
+        )
     else:
         prepared["recommendation"] = (
             "Investigate the finding, gather reproducible evidence, and "
@@ -405,7 +651,8 @@ def deduplicate_findings(findings):
 def extract_findings(assessment_results):
     """Accept the assessment result formats used by main.py. Only findings
     that came from the live OWASP Top 10 scan (owasp_id present, or type
-    starting with 'OWASP ') are carried into Risk Analysis."""
+    starting with 'OWASP ') and that were actually raised (INDICATOR_DETECTED
+    or REQUIRES_VALIDATION) are carried into Risk Analysis."""
  
     if isinstance(assessment_results, list):
         raw = [item for item in assessment_results if isinstance(item, dict)]
@@ -422,7 +669,11 @@ def extract_findings(assessment_results):
     else:
         raise TypeError("assessment_results must be a dictionary or a list.")
  
-    return [item for item in raw if get_owasp_id(item) is not None]
+    return [
+        item for item in raw
+        if get_owasp_id(item) is not None
+        and item.get("status", "REQUIRES_VALIDATION") in ANALYSED_STATUSES
+    ]
  
  
 # ==============================================================================================================
@@ -430,45 +681,66 @@ def extract_findings(assessment_results):
 # ==============================================================================================================
  
 def calculate_overall_risk(analyzed_findings):
-    """Overall target risk = the highest severity among findings (standard
-    VAPT practice) plus a weighted average score for finer comparison
-    between targets."""
+    """Overall target risk is based on OBSERVED findings (INDICATOR_DETECTED).
+    Findings that still require validation are counted only when nothing was
+    observed, and the basis is stated so the result is never overstated."""
+ 
+    empty = {
+        "overall_severity": "None",
+        "weighted_risk_score": 0.0,
+        "highest_single_finding": None,
+        "basis": "No findings",
+        "observed_count": 0,
+        "potential_count": 0,
+    }
  
     if not analyzed_findings:
-        return {
-            "overall_severity": "None",
-            "weighted_risk_score": 0.0,
-            "highest_single_finding": None,
-        }
+        return empty
  
     scored = [f for f in analyzed_findings if f.get("cvss_score") is not None]
  
     if not scored:
-        return {
-            "overall_severity": "Unrated",
-            "weighted_risk_score": 0.0,
-            "highest_single_finding": None,
-        }
+        empty["overall_severity"] = "Unrated"
+        return empty
  
-    highest = max(scored, key=lambda f: f["cvss_score"])
-    weighted_score = round(sum(f["cvss_score"] for f in scored) / len(scored), 1)
+    observed = [f for f in scored if not f.get("is_potential")]
+    potential = [f for f in scored if f.get("is_potential")]
+ 
+    basis_set = observed if observed else potential
+    basis = (
+        "Observed findings (potential findings excluded)"
+        if observed else "Potential findings only - nothing confirmed by direct evidence"
+    )
+ 
+    highest = max(basis_set, key=lambda f: f["cvss_score"])
+    weighted_score = round(
+        sum(f["cvss_score"] for f in basis_set) / len(basis_set), 1
+    )
  
     return {
         "overall_severity": highest["severity"],
         "weighted_risk_score": weighted_score,
         "highest_single_finding": highest["title"],
+        "basis": basis,
+        "observed_count": len(observed),
+        "potential_count": len(potential),
     }
  
  
 def build_owasp_breakdown(analyzed_findings):
     """Count findings per OWASP category, with the worst severity seen in
-    that category."""
+    that category and the scan's coverage level for that category."""
  
-    from vulnerability.owasp_top10 import OWASP_TOP_10
+    names, coverage = _load_owasp_reference()
  
     breakdown = {
-        code: {"category": name, "count": 0, "worst_severity": "None"}
-        for code, name in OWASP_TOP_10.items()
+        code: {
+            "category": name,
+            "count": 0,
+            "worst_severity": "None",
+            "coverage": coverage.get(code, "N/A"),
+        }
+        for code, name in names.items()
     }
  
     for finding in analyzed_findings:
@@ -490,7 +762,8 @@ def build_owasp_breakdown(analyzed_findings):
  
 def build_business_impact_summary(analyzed_findings):
     """Aggregate unique impact statements for findings at Medium severity
-    or above, so a non-technical reader gets a short business-level view."""
+    or above. Statements for findings that still need validation are marked
+    as potential."""
  
     significant = [
         f for f in analyzed_findings
@@ -498,9 +771,17 @@ def build_business_impact_summary(analyzed_findings):
     ]
  
     seen = []
+ 
     for finding in significant:
         text = finding.get("impact_description")
-        if text and text not in seen:
+ 
+        if not text:
+            continue
+ 
+        if finding.get("is_potential"):
+            text = "Potential (needs validation): " + text
+ 
+        if text not in seen:
             seen.append(text)
  
     return seen
@@ -512,7 +793,7 @@ def build_business_impact_summary(analyzed_findings):
  
 def run_risk_analysis(assessment_results):
     """
-    Analyze OWASP Top 10 findings from the live scan (Option 3).
+    Analyze OWASP Top 10:2025 findings from the live scan (Option 3).
  
     Compatible with main.py's call:
         run_risk_analysis(assessment_results={"findings": combined_findings})
@@ -527,41 +808,61 @@ def run_risk_analysis(assessment_results):
         if prepared is not None:
             analyzed_findings.append(prepared)
  
-    # Priority ranking: highest CVSS score first.
+    # Priority ranking: highest CVSS score first; observed before potential
+    # when scores are equal.
     ranked_findings = sorted(
         analyzed_findings,
-        key=lambda f: (f.get("cvss_score") or 0.0),
+        key=lambda f: (
+            f.get("cvss_score") or 0.0,
+            0 if f.get("is_potential") else 1,
+        ),
         reverse=True,
     )
  
-    severity_summary = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0, "None": 0, "Unrated": 0}
+    def empty_summary():
+        return {"Critical": 0, "High": 0, "Medium": 0, "Low": 0, "None": 0, "Unrated": 0}
+ 
+    severity_summary = empty_summary()
+    observed_summary = empty_summary()
+    potential_summary = empty_summary()
+ 
     for finding in analyzed_findings:
         severity = finding.get("severity", "Unrated")
         if severity not in severity_summary:
             severity = "Unrated"
+ 
         severity_summary[severity] += 1
+ 
+        if finding.get("is_potential"):
+            potential_summary[severity] += 1
+        else:
+            observed_summary[severity] += 1
  
     overall_risk = calculate_overall_risk(analyzed_findings)
     owasp_breakdown = build_owasp_breakdown(analyzed_findings)
-    business_impact_summary = build_business_impact_summary(analyzed_findings)
+    business_impact_summary = build_business_impact_summary(ranked_findings)
  
     result = {
         "module": MODULE_NAME,
+        "standard": OWASP_STANDARD,
         "cvss_version": CVSS_VERSION,
         "analysis_time_utc": utc_timestamp(),
         "total_findings": len(analyzed_findings),
         "severity_summary": severity_summary,
+        "observed_severity_summary": observed_summary,
+        "potential_severity_summary": potential_summary,
         "overall_risk": overall_risk,
         "owasp_breakdown": owasp_breakdown,
         "business_impact_summary": business_impact_summary,
         "findings": ranked_findings,
         "note": (
-            "CVSS scores use representative baseline vectors per OWASP "
-            "category (technical severity of the vulnerability class), "
-            "while confidence_level reflects whether THIS specific finding "
-            "was actively observed or still needs manual validation. "
-            "Only findings produced by the live OWASP Top 10 scan are "
-            "included in this Risk Analysis."
+            "Only findings raised by the live OWASP Top 10:2025 baseline "
+            "scan are analysed here. CVSS scores are ESTIMATES: each "
+            "finding's scan-assessed risk level is mapped to a "
+            "representative CVSS v3.1 vector for its OWASP category. "
+            "Findings marked 'Potential' still need manual validation. "
+            "Categories with no findings are not proven safe - see each "
+            "category's coverage level."
         ),
     }
  
@@ -572,23 +873,34 @@ def run_risk_analysis(assessment_results):
     print("              VULNX - RISK ANALYSIS RESULTS")
     print("=" * 65)
  
-    print("\nTotal findings analyzed:", result["total_findings"])
+    print("\nStandard                :", OWASP_STANDARD)
+    print("Total findings analyzed :", result["total_findings"])
+    print(
+        "Observed / Potential    :",
+        f'{overall_risk["observed_count"]} / {overall_risk["potential_count"]}',
+    )
  
     print("\n--- OVERALL TARGET RISK ---")
     print("Overall severity        :", overall_risk["overall_severity"])
     print("Weighted risk score     :", overall_risk["weighted_risk_score"], "/ 10.0")
+    print("Based on                :", overall_risk["basis"])
     if overall_risk["highest_single_finding"]:
         print("Highest single finding  :", overall_risk["highest_single_finding"])
  
-    print("\n--- SEVERITY SUMMARY ---")
-    for severity, count in severity_summary.items():
-        print(f"{severity}: {count}")
+    print("\n--- SEVERITY SUMMARY (observed | potential) ---")
+    for severity in severity_summary:
+        print(
+            f"{severity}: {severity_summary[severity]} "
+            f"({observed_summary[severity]} observed, "
+            f"{potential_summary[severity]} potential)"
+        )
  
-    print("\n--- OWASP TOP 10 CATEGORY BREAKDOWN ---")
+    print("\n--- OWASP TOP 10:2025 CATEGORY BREAKDOWN ---")
     for code, data in owasp_breakdown.items():
         print(
             f"{code} - {data['category']}: {data['count']} finding(s), "
-            f"worst severity = {data['worst_severity']}"
+            f"worst severity = {data['worst_severity']} "
+            f"[coverage: {data['coverage']}]"
         )
  
     print("\n--- BUSINESS IMPACT SUMMARY (Medium severity and above) ---")
@@ -605,9 +917,10 @@ def run_risk_analysis(assessment_results):
                 f"{finding['cvss_score']:.1f}" if finding["cvss_score"] is not None
                 else "N/A"
             )
+            flag = " [potential]" if finding.get("is_potential") else ""
             print(
                 f"{index}. [{finding.get('owasp_id', '-')}] {finding['title']} "
-                f"- CVSS {score_text} ({finding['severity']})"
+                f"- CVSS {score_text} ({finding['severity']}){flag}"
             )
     else:
         print("No findings to prioritize.")
@@ -620,6 +933,7 @@ def run_risk_analysis(assessment_results):
         print("\n" + "-" * 65)
         print(f"[{index}] {finding['title']}")
         print("OWASP category   :", safe_text(finding.get("owasp_category")))
+        print("Scan risk level  :", finding["assessed_risk_level"])
         print("Confidence       :", finding["confidence_level"])
         print("CVSS version     :", finding["cvss_version"])
  
@@ -632,6 +946,8 @@ def run_risk_analysis(assessment_results):
  
         if finding.get("cvss_vector"):
             print("CVSS vector      :", finding["cvss_vector"])
+ 
+        print("CVSS basis       :", finding["cvss_status"])
  
         if finding.get("cvss_error"):
             print("CVSS note        :", finding["cvss_error"])
@@ -650,7 +966,7 @@ def run_risk_analysis(assessment_results):
  
  
 # ==============================================================================================================
-# SECTION 10: CVSS VECTOR EXPLANATION (standalone utility, unchanged use)
+# SECTION 10: CVSS VECTOR EXPLANATION (standalone utility)
 # ==============================================================================================================
  
 def explain_cvss_vector(vector):
@@ -687,9 +1003,13 @@ if __name__ == "__main__":
     print("VulnX-VAPT Risk Analysis Self-Test")
     print("-" * 45)
  
-    for owasp_id, vector in OWASP_CVSS_VECTORS.items():
-        score, severity = calculate_cvss_v31(vector)
-        print(f"{owasp_id}: {vector} -> {score} ({severity})")
+    # Every representative vector must land inside its own risk band.
+    for owasp_id, tiers in CVSS_TIER_VECTORS.items():
+        for tier, vector in tiers.items():
+            score, severity = calculate_cvss_v31(vector)
+            status = "ok" if severity == tier else "MISMATCH"
+            print(f"{owasp_id} {tier:<8} {score:>4} ({severity}) {status}")
+            assert severity == tier, f"{owasp_id} {tier} -> {severity}"
  
     example_vector = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
     score, severity = calculate_cvss_v31(example_vector)

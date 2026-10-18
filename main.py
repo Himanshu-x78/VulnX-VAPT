@@ -26,6 +26,15 @@ YELLOW = "\033[93m"
 RED = "\033[91m"
 RESET = "\033[0m"
  
+# Colour used for each OWASP baseline status.
+STATUS_COLORS = {
+    "INDICATOR_DETECTED": RED,
+    "REQUIRES_VALIDATION": YELLOW,
+    "NOT_TESTED": CYAN,
+    "ERROR": YELLOW,
+    "NO_ISSUE_OBSERVED": GREEN,
+}
+ 
  
 def normalize_target_key(target):
     """Normalize an IP, hostname, or URL for scan-result lookup."""
@@ -51,7 +60,13 @@ def normalize_target_key(target):
  
 def owasp_results_to_weaknesses(owasp_scan):
     """Convert a run_owasp_checks() result into the 'weaknesses' shape
-    used by risk_analysis.py."""
+    used by risk_analysis.py.
+ 
+    Only INDICATOR_DETECTED and REQUIRES_VALIDATION items are carried
+    forward. NOT_TESTED, ERROR and NO_ISSUE_OBSERVED items are not
+    weaknesses, so they are skipped here (they stay available in
+    owasp_scan_raw for the report's coverage table).
+    """
  
     weaknesses = []
  
@@ -70,6 +85,7 @@ def owasp_results_to_weaknesses(owasp_scan):
             "reason": item.get("reason"),
             "owasp_id": item.get("owasp_id"),
             "owasp_category": item.get("owasp_category"),
+            "coverage": item.get("coverage"),
         })
  
     return weaknesses
@@ -78,24 +94,21 @@ def owasp_results_to_weaknesses(owasp_scan):
 def print_owasp_result(result):
     """Pretty-print a single OWASP finding with risk, impact, and reason."""
  
-    status_color = GREEN
-    if result["status"] == "INDICATOR_DETECTED":
-        status_color = RED
-    elif result["status"] == "REQUIRES_VALIDATION":
-        status_color = YELLOW
+    status_color = STATUS_COLORS.get(result["status"], GREEN)
  
     print(f'\n{result["owasp_id"]} - {result["owasp_category"]}')
-    print("  Status :", status_color + result["status"] + RESET)
-    print("  Risk   :", result["risk_level"])
-    print("  Summary:", result["summary"])
+    print("  Status  :", status_color + result["status"] + RESET)
+    print("  Coverage:", result.get("coverage", "N/A"))
+    print("  Risk    :", result["risk_level"])
+    print("  Summary :", result["summary"])
  
     if result["evidence"]:
         print("  Evidence:")
         for evidence in result["evidence"]:
             print("    -", evidence)
  
-    print("  Impact :", result["impact"])
-    print("  Reason :", result["reason"])
+    print("  Impact  :", result["impact"])
+    print("  Reason  :", result["reason"])
  
  
 def try_open_file(path):
@@ -137,19 +150,19 @@ def main(session):
         # ================================================
         # OPTION 1: RECONNAISSANCE
         # ================================================
-
+ 
         if choice == "1":
             target = get_target()
             target_key = normalize_target_key(target)
-
+ 
             if not target_key:
                 print(RED + "[-] Invalid target." + RESET)
                 continue
-
+ 
             try:
                 # Run all reconnaissance checks.
                 full_recon_data = run_full_reconnaissance(target)
-
+ 
                 # run_full_reconnaissance() returns {"error": ...} for an
                 # invalid target instead of raising. Do not store that.
                 if full_recon_data.get("error"):
@@ -160,7 +173,7 @@ def main(session):
                         + RESET
                     )
                     continue
-
+ 
                 # Preserve the structure expected by Module 5.
                 # Additional results are stored alongside existing keys.
                 recon_results[target_key] = {
@@ -171,7 +184,7 @@ def main(session):
                     "technology": full_recon_data.get(
                         "technology", {}
                     ),
-
+ 
                     # Additional reconnaissance results.
                     "whois": full_recon_data.get("whois", {}),
                     "subdomains": full_recon_data.get(
@@ -195,26 +208,26 @@ def main(session):
                         "generated_at_utc"
                     ),
                 }
-
+ 
                 session.target = target
                 session.mark_run(
                     "Reconnaissance", recon_results[target_key]
                 )
-
+ 
                 print(
                     GREEN
                     + "\n[+] All reconnaissance results stored in memory."
                     + "\n[+] Data is available for Report Generation (Option 5)."
                     + RESET
                 )
-
+ 
             except KeyboardInterrupt:
                 print(
                     YELLOW
                     + "\n[!] Reconnaissance interrupted."
                     + RESET
                 )
-
+ 
             except (OSError, ValueError, TypeError, KeyError) as error:
                 print(
                     RED
@@ -312,7 +325,7 @@ def main(session):
                 )
  
         # ================================================
-        # OPTION 3: LIVE OWASP TOP 10 VULNERABILITY SCAN
+        # OPTION 3: LIVE OWASP TOP 10:2025 BASELINE SCAN
         # ================================================
         elif choice == "3":
             target = get_target()
@@ -323,10 +336,14 @@ def main(session):
                 continue
  
             print("\n" + "=" * 60)
-            print("     VULNX - LIVE OWASP TOP 10:2021 VULNERABILITY SCAN")
+            print("     VULNX - LIVE OWASP TOP 10:2025 BASELINE SCAN")
             print("=" * 60)
             print("Target:", target)
-            print("Running live checks for all 10 OWASP categories...\n")
+            print("Running live baseline checks (OWASP Top 10:2025)...")
+            print(
+                "Note: passive indicators only - no exploit payloads are "
+                "sent.\n"
+            )
  
             try:
                 owasp_scan = run_owasp_checks(target)
@@ -335,22 +352,45 @@ def main(session):
                 print("                 SCAN RESULTS")
                 print("=" * 60)
  
+                results = owasp_scan["results"]
+ 
                 detected = [
-                    item for item in owasp_scan["results"]
+                    item for item in results
                     if item["status"] == "INDICATOR_DETECTED"
                 ]
                 requires_validation = [
-                    item for item in owasp_scan["results"]
+                    item for item in results
                     if item["status"] == "REQUIRES_VALIDATION"
                 ]
+                not_tested = [
+                    item for item in results
+                    if item["status"] in ("NOT_TESTED", "ERROR")
+                ]
+                no_issue = [
+                    item for item in results
+                    if item["status"] == "NO_ISSUE_OBSERVED"
+                ]
  
-                for item in owasp_scan["results"]:
+                for item in results:
                     print_owasp_result(item)
  
                 print("\n" + "-" * 60)
-                print("Vulnerabilities detected   :", len(detected))
+                print("Indicators detected        :", len(detected))
                 print("Requires manual validation :", len(requires_validation))
+                print("No issue observed          :", len(no_issue))
+                print("Not tested / not testable  :", len(not_tested))
+                print(
+                    "Categories with live evidence:",
+                    f'{owasp_scan.get("checks_performed", 0)} of '
+                    f'{owasp_scan.get("categories_total", len(results))}'
+                )
                 print("-" * 60)
+                print(
+                    YELLOW
+                    + "Indicators are NOT confirmed vulnerabilities. "
+                      "Validate each one manually."
+                    + RESET
+                )
  
                 # Store as a weaknesses-style assessment result so Option 4
                 # (Risk Analysis) and Option 5 (Report) can use it.
@@ -559,6 +599,7 @@ def main(session):
  
 if __name__ == "__main__":
     session = SessionState()
-
+ 
     # Ctrl+C anywhere ends cleanly with a session summary.
     install_interrupt_handler(session)(main, session)
+ 
