@@ -266,6 +266,7 @@ def check_port(ip_address, port):
 # SECTION 5: SERVICE IDENTIFICATION
 # ==========================================================
 
+
 COMMON_SERVICES = {
     20: "FTP-DATA",
     21: "FTP",
@@ -302,8 +303,31 @@ COMMON_SERVICES = {
     8443: "HTTPS",
     9200: "Elasticsearch",
     27017: "MongoDB",
-}
 
+    # Additional ports
+    5000: "Development Server",
+    5001: "Development Server",
+    5040: "Windows Service / Unknown",
+    5357: "Web Services for Devices",
+    5985: "WinRM HTTP",
+    5986: "WinRM HTTPS",
+    7001: "WebLogic",
+    8888: "Alternative HTTP",
+    9000: "Development / Application",
+    9090: "Alternative HTTP",
+    10000: "Webmin",
+
+    # Windows Dynamic RPC ports
+    49152: "Windows RPC",
+    49153: "Windows RPC",
+    49154: "Windows RPC",
+    49155: "Windows RPC",
+    49156: "Windows RPC",
+    49157: "Windows RPC",
+    49158: "Windows RPC",
+    49159: "Windows RPC",
+    49160: "Windows RPC",
+}
 
 def receive_banner(sock, max_bytes=2048):
     """Read a limited service greeting."""
